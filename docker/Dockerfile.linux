@@ -1,0 +1,26 @@
+# Builds and tests the prototype on Linux (Debian 12, the CPU of the host: arm64 on an Apple Silicon Mac, x64 on CI).
+#   docker build -f docker/Dockerfile.linux -t coworker-code-cross-linux .
+#   scripts/linux-docker.sh   (or: docker run --rm -v "$PWD/out/linux:/out" coworker-code-cross-linux)
+FROM node:22-bookworm
+
+# Electron's runtime libraries, a virtual X display, fonts, and fpm for the .deb.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 libnotify4 libsecret-1-0 libatspi2.0-0 \
+      fonts-dejavu-core fonts-noto-core ruby ruby-dev build-essential rpm squashfs-tools file \
+    && gem install --no-document fpm \
+    && rm -rf /var/lib/apt/lists/*
+
+# The real Claude Code CLI for Linux. It is never signed in here: the self-test proves the process and the
+# stream-json round trip, and gets the CLI's own "not logged in" turn back.
+RUN npm install -g @anthropic-ai/claude-code && claude --version
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+RUN npm run build && node --test test/core.test.mjs
+
+ENV USE_SYSTEM_FPM=true
+RUN npx electron-builder --linux AppImage deb --publish never && ls -la release
+
+CMD ["bash", "docker/run-linux-selftest.sh"]

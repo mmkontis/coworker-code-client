@@ -1,0 +1,62 @@
+{
+  "name": "coworker-code",
+  "productName": "Coworker Code",
+  "version": "0.1.0",
+  "description": "Coworker Code for Windows and Linux: an Electron app with a TypeScript core that drives the Claude Code CLI over stream-json.",
+  "homepage": "https://github.com/mmkontis/coworker-code-client",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mmkontis/coworker-code-client.git"
+  },
+  "main": "dist/main.js",
+  "author": "Humanlike",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-renderer.mjs",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test test/core.test.mjs",
+    "selftest": "npm run build && electron . --selftest=out/selftest",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.0"
+  },
+  "build": {
+    "appId": "co.humanlike.coworkercode",
+    "productName": "Coworker Code",
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "linux": {
+      "category": "Development",
+      "maintainer": "Humanlike <hello@humanlike.co>",
+      "executableName": "coworker-code"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnss3",
+        "libasound2 | libasound2t64"
+      ]
+    },
+    "win": {
+      "artifactName": "Coworker-Code-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "appImage": {
+      "artifactName": "Coworker-Code-${version}-linux-${arch}.${ext}"
+    }
+  }
+}

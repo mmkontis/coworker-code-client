@@ -1,0 +1,155 @@
+# Coworker Code for Windows and Linux: build, test, package and prove it runs, on GitHub's runners (free for a public
+# repository). No secrets are used; a tag v* also publishes the installers as a release.
+#
+# Each OS runs two self-tests (src/main.ts --selftest) and keeps a screenshot of each:
+#   real:   the real Claude Code CLI, never signed in: proves spawn, stream-json in and out, and the error path;
+#   replay: test/fake-claude.mjs replays a stream recorded from the real CLI: proves the streamed reply renders.
+# Then it builds the packages and runs the installed or packaged app once more.
+name: Coworker Code cross build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      COWORKER_CLAUDE_CONFIG_DIR: ${{ github.workspace }}/empty-claude-profile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install, build, unit tests
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          mkdir -p empty-claude-profile
+        shell: bash
+
+      - name: Real Claude Code CLI (not signed in)
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+        shell: bash
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libnss3 libgbm1 libasound2t64 rpm
+
+      - name: Self-tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x860x24" ./node_modules/.bin/electron . --no-sandbox --selftest=out/real
+          COWORKER_CLAUDE_BIN="$PWD/test/fake-claude.mjs" xvfb-run -a -s "-screen 0 1280x860x24" ./node_modules/.bin/electron . --no-sandbox --selftest=out/replay
+
+      - name: Self-tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-Command claude).Source
+          .\node_modules\.bin\electron.cmd . --selftest=out/real
+          if ($LASTEXITCODE -ne 0) { Get-Content out/real/summary.json; throw "real CLI self-test failed" }
+          $env:COWORKER_CLAUDE_BIN = "$PWD\test\fake-claude.mjs"
+          .\node_modules\.bin\electron.cmd . --selftest=out/replay
+          if ($LASTEXITCODE -ne 0) { Get-Content out/replay/summary.json; throw "replay self-test failed" }
+
+      - name: Packages (Linux AppImage, deb, rpm)
+        if: runner.os == 'Linux'
+        run: |
+          npx electron-builder --linux AppImage deb rpm --x64 --publish never
+          ls -la release
+          APPIMAGE=$(ls release/*.AppImage | head -1)
+          chmod +x "$APPIMAGE"
+          COWORKER_CLAUDE_BIN="$PWD/test/fake-claude.mjs" xvfb-run -a -s "-screen 0 1280x860x24" "$APPIMAGE" --appimage-extract-and-run --no-sandbox --selftest=out/appimage
+          sudo apt-get install -y ./release/*.deb
+          COWORKER_CLAUDE_BIN="$PWD/test/fake-claude.mjs" xvfb-run -a -s "-screen 0 1280x860x24" coworker-code --no-sandbox --selftest=out/deb
+
+      - name: Packages (Windows NSIS and MSI)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npx electron-builder --win nsis msi --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder failed" }
+          Get-ChildItem release -File | Format-Table Name, Length
+          $setup = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "installer still running after 5 minutes" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\coworker-code\Coworker Code.exe'
+          if (-not (Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Coworker Code.exe' | Select-Object -First 1).FullName }
+          "Installed: $exe"
+          $env:COWORKER_CLAUDE_BIN = "$PWD\test\fake-claude.mjs"
+          $p = Start-Process $exe -ArgumentList '--selftest=out/installed' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "installed app self-test failed ($($p.ExitCode))" }
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          for d in out/*/; do
+            [ -f "$d/summary.json" ] && node -e "const s=require('./$d/summary.json');console.log('$d', 'init='+s.sawInit, 'result='+s.sawResult, 'error='+(s.result&&s.result.isError), 'deltas='+s.deltas, JSON.stringify((s.result&&s.result.text||'').slice(0,90)))" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: selftest-${{ runner.os }}
+          path: out
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v5
+        if: success()
+        with:
+          name: packages-${{ runner.os }}
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            release/*.exe
+            release/*.msi
+          retention-days: 14
+
+  # A tag v*: the Windows and Linux installers this run built, published as a release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+      - name: Publish the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la packages
+          gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" \
+            --title "Coworker Code ${GITHUB_REF_NAME#v}" \
+            --notes "Coworker Code ${GITHUB_REF_NAME#v} for Windows and Linux.
+
+          Windows: the .exe installer or the .msi. They are not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway.
+          Linux: the .AppImage (make it executable and run it), the .deb or the .rpm.
+
+          It needs the Claude Code CLI, installed and signed in: npm install -g @anthropic-ai/claude-code, then claude once."

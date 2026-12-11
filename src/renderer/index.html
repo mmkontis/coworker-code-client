@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Coworker Code</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">Coworker Code</div>
+      <button id="new" class="new">New session</button>
+      <div class="section">Scratch</div>
+      <div id="session-row" class="row active">No session yet</div>
+      <div class="foot" id="platform"></div>
+    </aside>
+    <main class="page">
+      <div class="where" id="where">Start a session to talk to Claude Code.</div>
+      <div class="transcript" id="transcript"></div>
+      <div class="composer">
+        <textarea id="input" rows="2" placeholder="Message Claude Code" disabled></textarea>
+        <div class="bar">
+          <span class="chip" id="model">Haiku</span>
+          <span class="status" id="status"></span>
+          <button id="send" disabled>Send</button>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>
